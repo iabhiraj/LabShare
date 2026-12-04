@@ -45,6 +45,7 @@ export function SocketProvider({ children }) {
   // WebRTC refs — not React state (mutations shouldn't cause re-renders)
   const peerConns = useRef(new Map()); // peerId → RTCPeerConnection
   const channels  = useRef(new Map()); // transferId → RTCDataChannel
+  const pendingCandidates = useRef(new Map());
 
   // ── Socket setup ──────────────────────────────────────────────────────────
   useEffect(() => {
@@ -253,20 +254,53 @@ export function SocketProvider({ children }) {
     };
 
     await pc.setRemoteDescription(new RTCSessionDescription(offer));
+    const queuedCandidates = pendingCandidates.current.get(fromId) || [];
+
+for (const candidate of queuedCandidates) {
+  await pc.addIceCandidate(new RTCIceCandidate(candidate));
+}
+
+pendingCandidates.current.delete(fromId);
     const answer = await pc.createAnswer();
     await pc.setLocalDescription(answer);
     socket.emit("webrtc:answer", { targetId: fromId, answer });
   }
 
   async function handleAnswer({ fromId, answer }) {
-    await peerConns.current.get(fromId)?.setRemoteDescription(new RTCSessionDescription(answer));
+  const pc = peerConns.current.get(fromId);
+
+  if (!pc) return;
+
+  await pc.setRemoteDescription(new RTCSessionDescription(answer));
+
+  const queuedCandidates = pendingCandidates.current.get(fromId) || [];
+
+  for (const candidate of queuedCandidates) {
+    await pc.addIceCandidate(new RTCIceCandidate(candidate));
   }
 
+  pendingCandidates.current.delete(fromId);
+}
+
   async function handleIceCandidate({ fromId, candidate }) {
-    try {
-      await peerConns.current.get(fromId)?.addIceCandidate(new RTCIceCandidate(candidate));
-    } catch { /* ignore stale candidates */ }
+  const pc = peerConns.current.get(fromId);
+
+  if (!pc || !pc.remoteDescription) {
+    if (!pendingCandidates.current.has(fromId)) {
+      pendingCandidates.current.set(fromId, []);
+    }
+
+    pendingCandidates.current.get(fromId).push(candidate);
+    return;
   }
+
+  try {
+    await pc.addIceCandidate(new RTCIceCandidate(candidate));
+    console.log("ICE candidate added successfully");
+  } catch (error) {
+    console.error("ICE candidate error:", error);
+  }
+}
 
   // ── Theme ─────────────────────────────────────────────────────────────────
   const toggleTheme = useCallback(() => {
