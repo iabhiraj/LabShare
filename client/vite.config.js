@@ -8,18 +8,23 @@ export default defineConfig({
   // Dev server: proxy socket/API requests to backend so CORS is not an issue locally
   server: {
     port: 5173,
+    // ROOT CAUSE FIX: Vite listens on localhost only by default, so a phone could
+    // not even load the page at http://<laptop-ip>:5173. `host: true` = 0.0.0.0.
+    host: true,
     proxy: {
       "/api": {
-        target: "http://localhost:4000",
+        target: "http://127.0.0.1:4000",
         changeOrigin: true,
       },
       "/socket.io": {
-        target: "http://localhost:4000",
+        target: "http://127.0.0.1:4000",
         ws: true,
         changeOrigin: true,
       },
     },
   },
+
+  preview: { host: true, port: 4173 },
 
   build: {
     outDir: "dist",

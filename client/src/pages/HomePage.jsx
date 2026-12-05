@@ -11,7 +11,7 @@ const FEATURES = [
 ];
 
 
-export default function HomePage() {
+export default function HomePage({ onOpenClassroom }) {
   const { createRoom, joinRoom, deviceName, setDeviceName, connected } = useSocket();
 
   const [mode,      setMode]      = useState("home"); // "home" | "join"
@@ -124,6 +124,26 @@ export default function HomePage() {
             </div>
           )}
         </div>
+
+        {/* Classroom Sharing — group rooms where everyone can upload / download */}
+        {onOpenClassroom && (
+          <button
+            onClick={onOpenClassroom}
+            className="w-full mt-3 text-left glass bg-surface-900/80 border border-surface-700 hover:border-violet-500/50 rounded-2xl p-4 flex items-center gap-4 transition-colors group"
+          >
+            <div className="w-11 h-11 rounded-xl flex items-center justify-center text-xl flex-shrink-0"
+              style={{ background: "linear-gradient(135deg,rgba(139,92,246,.25),rgba(59,130,246,.25))" }}>
+              🎓
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-semibold text-slate-100">Classroom Sharing</p>
+              <p className="text-xs text-slate-500 mt-0.5 leading-snug">
+                One room for the whole class — everyone uploads, everyone downloads. Room code, QR &amp; optional password.
+              </p>
+            </div>
+            <span className="text-slate-500 group-hover:text-violet-300 transition-colors">→</span>
+          </button>
+        )}
 
         {/* Features */}
         <div className="grid grid-cols-3 gap-3 mt-5">

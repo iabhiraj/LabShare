@@ -3,16 +3,16 @@ import QRCode from "qrcode";
 import { roomUrl } from "../utils/helpers.js";
 
 /**
- * Generates a QR code data-URL for the given room code.
+ * Generates a QR code data-URL for the given room code (or an explicit `url`).
  * Returns null until the code is ready.
  */
-export function useQRCode(roomCode) {
+export function useQRCode(roomCode, url) {
   const [dataUrl, setDataUrl] = useState(null);
 
   useEffect(() => {
     if (!roomCode) { setDataUrl(null); return; }
 
-    QRCode.toDataURL(roomUrl(roomCode), {
+    QRCode.toDataURL(url ?? roomUrl(roomCode), {
       width  : 220,
       margin : 2,
       color  : { dark: "#0a1020", light: "#ffffff" },
@@ -20,7 +20,7 @@ export function useQRCode(roomCode) {
     })
       .then(setDataUrl)
       .catch(console.error);
-  }, [roomCode]);
+  }, [roomCode, url]);
 
   return dataUrl;
 }

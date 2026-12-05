@@ -1,10 +1,21 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { SocketProvider, useSocket } from "./context/SocketContext.jsx";
+import { ClassroomProvider, useClassroom } from "./context/ClassroomContext.jsx";
 import HomePage from "./pages/HomePage.jsx";
 import RoomPage from "./pages/RoomPage.jsx";
+import ClassroomApp from "./pages/classroom/ClassroomApp.jsx";
+
+// Read once: ?class=CLS-XXXXXX (classroom QR) — then tidy the address bar.
+const classParam = (() => {
+  const code = new URLSearchParams(window.location.search).get("class");
+  if (code) window.history.replaceState({}, "", window.location.pathname);
+  return code ? code.toUpperCase() : "";
+})();
 
 function AppInner() {
   const { room, joinRoom } = useSocket();
+  const { status }         = useClassroom();
+  const [screen, setScreen] = useState(classParam || status !== "idle" ? "classroom" : "home");
 
   // Auto-join if URL contains ?room=LAB-XXXX (e.g. from QR scan)
   useEffect(() => {
@@ -17,13 +28,18 @@ function AppInner() {
     }
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  return room ? <RoomPage /> : <HomePage />;
+  if (room) return <RoomPage />;
+  if (screen === "classroom" || status !== "idle")
+    return <ClassroomApp initialCode={classParam} onBack={() => setScreen("home")} />;
+  return <HomePage onOpenClassroom={() => setScreen("classroom")} />;
 }
 
 export default function App() {
   return (
     <SocketProvider>
-      <AppInner />
+      <ClassroomProvider>
+        <AppInner />
+      </ClassroomProvider>
     </SocketProvider>
   );
 }

@@ -15,10 +15,17 @@ services:
         value: 4000
       - key: CLIENT_ORIGINS
         # Replace with your actual Vercel frontend URL after deploying
-        value: https://your-labshare-app.vercel.app
+        value: https://your-labshare-app.vercel.app,https://*.vercel.app
       - key: ROOM_INACTIVITY_TIMEOUT_MS
         value: 1800000
       - key: ROOM_MAX_USERS
         value: 20
+      # Classroom rooms store files on the instance disk (ephemeral on Render free tier)
+      - key: CLASSROOM_MAX_FILE_MB
+        value: 100
+      - key: CLASSROOM_MAX_ROOM_MB
+        value: 500
+      - key: RELAY_FALLBACK
+        value: "true"
     healthCheckPath: /api/health
     autoDeploy: true

@@ -8,7 +8,14 @@ import { validateFile } from "../utils/helpers.js";
  *   onFiles  (File[]) => void   — called with validated files
  *   disabled boolean            — disables interaction
  */
-export default function DropZone({ onFiles, disabled = false }) {
+export default function DropZone({
+  onFiles,
+  disabled        = false,
+  validate        = validateFile,
+  maxLabel        = "Max 2 GB per file",
+  disabledMessage = "⏳ Waiting for another device to join…",
+  minHeight       = "min-h-[220px]",
+}) {
   const [dragging, setDragging] = useState(false);
   const inputRef = useRef();
 
@@ -16,12 +23,12 @@ export default function DropZone({ onFiles, disabled = false }) {
     if (!files.length) return;
     const valid = [];
     for (const f of files) {
-      const { ok, error } = validateFile(f);
+      const { ok, error } = validate(f);
       if (ok) valid.push(f);
       else    toast.error(error);
     }
     if (valid.length) onFiles(valid);
-  }, [onFiles]);
+  }, [onFiles, validate]);
 
   const onDrop = useCallback((e) => {
     e.preventDefault();
@@ -47,7 +54,7 @@ export default function DropZone({ onFiles, disabled = false }) {
       onDragOver={onDragOver}
       onDragLeave={() => setDragging(false)}
       className={clsx(
-        "relative flex flex-col items-center justify-center min-h-[220px]",
+        "relative flex flex-col items-center justify-center", minHeight,
         "rounded-2xl border-2 border-dashed transition-all duration-200",
         "cursor-pointer select-none",
         dragging && !disabled
@@ -62,7 +69,7 @@ export default function DropZone({ onFiles, disabled = false }) {
         type="file"
         multiple
         className="sr-only"
-        onChange={e => handle(Array.from(e.target.files))}
+        onChange={e => { handle(Array.from(e.target.files)); e.target.value = ""; }}
         disabled={disabled}
       />
 
@@ -82,12 +89,12 @@ export default function DropZone({ onFiles, disabled = false }) {
         or <span className="text-blue-400">click to browse</span>
         &nbsp;· Images, PDFs, Videos, ZIPs, Documents &amp; more
       </p>
-      <p className="text-xs text-slate-600 mt-2">Max 2 GB per file</p>
+      <p className="text-xs text-slate-600 mt-2">{maxLabel}</p>
 
       {disabled && (
         <div className="absolute inset-x-4 bottom-4 flex justify-center">
           <span className="text-xs text-amber-400 bg-amber-500/10 border border-amber-500/20 px-3 py-1.5 rounded-lg">
-            ⏳ Waiting for another device to join…
+            {disabledMessage}
           </span>
         </div>
       )}

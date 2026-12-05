@@ -1,11 +1,12 @@
 {
   "name": "labshare-server",
   "version": "1.0.0",
-  "description": "LabShare backend — Socket.IO signaling server",
+  "description": "LabShare backend \u2014 Socket.IO signaling server",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
-    "dev": "nodemon index.js"
+    "dev": "nodemon index.js",
+    "test": "node test/integration.js"
   },
   "dependencies": {
     "cors": "^2.8.5",
@@ -16,7 +17,8 @@
     "uuid": "^9.0.0"
   },
   "devDependencies": {
-    "nodemon": "^3.0.2"
+    "nodemon": "^3.0.2",
+    "socket.io-client": "^4.8.4"
   },
   "engines": {
     "node": ">=18.0.0"

@@ -20,11 +20,22 @@ const helmet     = require("helmet");
 const rateLimit  = require("express-rate-limit");
 const { v4: uuidv4 } = require("uuid");
 const os         = require("os");
+const path       = require("path");
+const { buildOriginChecker }  = require("./lib/origins");
+const { listLanAddresses }    = require("./lib/network");
+const { initClassroom }       = require("./classroom");
+const { initRelay }           = require("./relay");
 
 // ─── Config ──────────────────────────────────────────────────────────────────
 const PORT                  = process.env.PORT || 4000;
-const CLIENT_ORIGINS        = (process.env.CLIENT_ORIGINS || "http://localhost:5173")
-                                .split(",").map(s => s.trim());
+// Allowed browser origins. Supports wildcards (https://*.vercel.app). Private-LAN
+// origins (192.168.x.x, 10.x.x.x, 172.16-31.x.x, localhost) are also accepted
+// unless NODE_ENV=production or ALLOW_LAN_ORIGINS=false — this is what lets a
+// phone open http://<laptop-ip>:5173 without CORS errors.
+const ALLOW_LAN_ORIGINS     = process.env.ALLOW_LAN_ORIGINS
+                                ? process.env.ALLOW_LAN_ORIGINS !== "false"
+                                : process.env.NODE_ENV !== "production";
+const originChecker         = buildOriginChecker(process.env.CLIENT_ORIGINS, { allowLan: ALLOW_LAN_ORIGINS });
 const INACTIVITY_TIMEOUT_MS = Number(process.env.ROOM_INACTIVITY_TIMEOUT_MS) || 30 * 60 * 1000;
 const ROOM_MAX_USERS        = Number(process.env.ROOM_MAX_USERS) || 20;
 
@@ -38,7 +49,7 @@ app.set("trust proxy", 1); // needed behind Render/Railway reverse proxy
 app.use(helmet({ contentSecurityPolicy: false }));
 
 // CORS — only allow known frontend origins
-app.use(cors({ origin: CLIENT_ORIGINS, methods: ["GET", "POST"] }));
+app.use(cors({ origin: originChecker, methods: ["GET", "POST", "PUT", "DELETE"] }));
 app.use(express.json({ limit: "16kb" })); // tiny payloads only; no file data
 
 // Rate limiting on REST endpoints
@@ -50,12 +61,15 @@ app.use(
     standardHeaders: true,
     legacyHeaders: false,
     message: { error: "Too many requests, please slow down." },
+    // Classroom / relay / diagnostics routes have their own limiters. A whole class
+    // often shares one public IP, so the tiny global limit would lock students out.
+    skip: req => /^\/(classroom|relay|network|ice)(\/|$)/.test(req.path),
   })
 );
 
 // ─── Socket.IO ───────────────────────────────────────────────────────────────
 const io = new Server(server, {
-  cors: { origin: CLIENT_ORIGINS, methods: ["GET", "POST"] },
+  cors: { origin: originChecker, methods: ["GET", "POST"] },
   // Each signaling message is tiny JSON; 1 MB is extremely generous
   maxHttpBufferSize: 1 * 1024 * 1024,
   pingTimeout: 60_000,
@@ -115,6 +129,10 @@ setInterval(() => {
   }
 }, 60_000); // check every minute
 
+// ─── Feature modules ─────────────────────────────────────────────────────────
+const classroom = initClassroom({ app, io });
+const relay     = initRelay({ app, io, rooms, storageDir: classroom.config.storageDir });
+
 // ─── REST Endpoints ───────────────────────────────────────────────────────────
 app.get("/", (_req, res) => res.json({ service: "LabShare API", status: "ok" }));
 
@@ -133,6 +151,34 @@ app.get("/api/room/:code", (req, res) => {
   const room = rooms.get(code);
   if (!room) return res.status(404).json({ error: "Room not found" });
   res.json({ code: room.code, userCount: room.users.size, createdAt: room.createdAt });
+});
+
+/**
+ * LAN addresses of the machine running this server. The client uses it to build
+ * join links / QR codes that work from other devices (never "localhost").
+ */
+app.get("/api/network", (_req, res) => {
+  const addresses = listLanAddresses();
+  res.json({ port: Number(PORT), addresses, preferred: addresses[0]?.address ?? null });
+});
+
+/**
+ * ICE servers for WebRTC. STUN is always included; add your own TURN relay with
+ * TURN_URLS / TURN_USERNAME / TURN_CREDENTIAL (never hard-coded in the bundle).
+ */
+app.get("/api/ice", (_req, res) => {
+  const iceServers = [
+    { urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] },
+  ];
+  if (process.env.TURN_URLS) {
+    iceServers.push({
+      urls      : process.env.TURN_URLS.split(",").map(s => s.trim()).filter(Boolean),
+      username  : process.env.TURN_USERNAME   || undefined,
+      credential: process.env.TURN_CREDENTIAL || undefined,
+    });
+  }
+  res.set("Cache-Control", "no-store");
+  res.json({ iceServers, relayFallback: relay.enabled, relayMaxFileBytes: relay.maxFileBytes });
 });
 
 // ─── Socket.IO Event Handlers ─────────────────────────────────────────────────
@@ -242,26 +288,37 @@ io.on("connection", (socket) => {
   // ── WebRTC signaling relay ─────────────────────────────────────────────────
   // The server is a simple relay — it never inspects offer/answer/ICE content.
 
-  socket.on("webrtc:offer", ({ targetId, offer, meta } = {}) => {
+  /** True only if `targetId` is a different member of the sender's own room. */
+  const inSameRoom = (targetId) =>
+    !!currentRoom && typeof targetId === "string" && targetId !== socket.id &&
+    !!rooms.get(currentRoom)?.users.has(targetId);
+
+  socket.on("webrtc:offer", ({ targetId, offer, meta, transferId } = {}) => {
     if (!currentRoom || !currentUser) return;
+    if (!inSameRoom(targetId))
+      return socket.emit("webrtc:unreachable", { targetId, transferId });
     io.to(targetId).emit("webrtc:offer", {
       fromId   : socket.id,
       fromName : currentUser.deviceName,
+      transferId,            // one peer connection PER transfer (see client)
       offer,
-      meta, // { fileName, fileSize, fileType } — metadata only
+      meta,                  // { fileName, fileSize, fileType } — metadata only
     });
   });
 
-  socket.on("webrtc:answer", ({ targetId, answer } = {}) => {
-    io.to(targetId).emit("webrtc:answer", { fromId: socket.id, answer });
+  socket.on("webrtc:answer", ({ targetId, answer, transferId } = {}) => {
+    if (!inSameRoom(targetId)) return;
+    io.to(targetId).emit("webrtc:answer", { fromId: socket.id, answer, transferId });
   });
 
-  socket.on("webrtc:ice-candidate", ({ targetId, candidate } = {}) => {
-    io.to(targetId).emit("webrtc:ice-candidate", { fromId: socket.id, candidate });
+  socket.on("webrtc:ice-candidate", ({ targetId, candidate, transferId } = {}) => {
+    if (!inSameRoom(targetId)) return;
+    io.to(targetId).emit("webrtc:ice-candidate", { fromId: socket.id, candidate, transferId });
   });
 
   /** Sender notifies receiver the transfer finished (for UI notification) */
   socket.on("transfer:done", ({ targetId, fileName } = {}) => {
+    if (!inSameRoom(targetId)) return;
     io.to(targetId).emit("transfer:done", {
       fromName : currentUser?.deviceName,
       fileName,
@@ -302,14 +359,29 @@ io.on("connection", (socket) => {
 });
 
 // ─── Start ────────────────────────────────────────────────────────────────────
-server.listen(PORT, () => {
-  const localIP =
-    Object.values(os.networkInterfaces())
-      .flat()
-      .find((i) => i?.family === "IPv4" && !i.internal)?.address ?? "localhost";
+server.listen(PORT, "0.0.0.0", () => {
+  const lan = listLanAddresses();
+  const best = lan[0]?.address;
 
   console.log("\n🚀  LabShare server is running");
   console.log(`    Local   → http://localhost:${PORT}`);
-  console.log(`    Network → http://${localIP}:${PORT}`);
-  console.log(`    Health  → http://localhost:${PORT}/api/health\n`);
+  lan.forEach((a, i) =>
+    console.log(`    Network → http://${a.address}:${PORT}   (${a.iface}${a.hotspot ? ", " + a.hotspot : ""}${a.virtual ? ", virtual adapter" : ""})${i === 0 ? "  ← preferred" : ""}`));
+  console.log(`    Health  → http://localhost:${PORT}/api/health`);
+  if (best) {
+    console.log(`\n📱  Other devices on this Wi-Fi / hotspot: open  http://${best}:5173  (dev)  — NOT localhost`);
+    console.log("    If it will not load: allow Node.js / port 5173 + " + PORT + " through the OS firewall (Private networks).");
+  } else {
+    console.log("\n⚠️   No LAN address found — this machine is not on a Wi-Fi / Ethernet / hotspot network.");
+  }
+  console.log(`    CORS    → ${originChecker.entries.join(", ")}${ALLOW_LAN_ORIGINS ? "  + private-LAN origins" : ""}`);
+  console.log(`    Relay   → ${relay.enabled ? "enabled" : "disabled"}   Classroom storage → ${classroom.config.storageDir}\n`);
 });
+
+// Delete classroom files on shutdown (Ctrl+C / platform restarts)
+for (const sig of ["SIGINT", "SIGTERM"]) {
+  process.on(sig, async () => {
+    await classroom.closeAll().catch(() => {});
+    process.exit(0);
+  });
+}

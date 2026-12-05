@@ -7,13 +7,15 @@ import UserList from "../components/UserList.jsx";
 import ChatDrawer from "../components/ChatDrawer.jsx";
 import QRModal from "../components/QRModal.jsx";
 import Button from "../components/Button.jsx";
-import { copyText } from "../utils/helpers.js";
+import { copyText, roomUrl } from "../utils/helpers.js";
 
 export default function RoomPage() {
   const {
     room, currentUser, transfers,
     leaveRoom, shareClipboard, sendFileToPeer,
     messages, toggleTheme, theme,
+    shareOrigin, connected,
+    relayAvailable, autoRelay, setAutoRelay, sendViaRelay, dismissTransfer,
   } = useSocket();
 
   const [chatOpen,     setChatOpen]     = useState(false);
@@ -36,7 +38,7 @@ export default function RoomPage() {
   };
 
   return (
-    <div className="h-screen flex flex-col bg-surface-950 text-slate-100 overflow-hidden">
+    <div className="h-dvh flex flex-col bg-surface-950 text-slate-100 overflow-hidden">
       {/* ── Header ─────────────────────────────────────────────────────── */}
       <header className="glass bg-surface-900/80 border-b border-surface-700 px-4 py-3 flex items-center justify-between flex-shrink-0 z-10">
         {/* Left: logo + room code */}
@@ -137,9 +139,30 @@ export default function RoomPage() {
             </section>
           )}
 
+          {/* Connection lost banner (auto re-joins when the network returns) */}
+          {!connected && (
+            <div role="status" className="text-xs text-amber-300 bg-amber-500/10 border border-amber-500/20 rounded-xl px-4 py-2.5">
+              📡 Connection to the server was lost — reconnecting. Transfers already in progress keep running.
+            </div>
+          )}
+
           {/* Drop zone */}
           <section>
             <DropZone onFiles={handleFiles} disabled={!target} />
+            {relayAvailable && (
+              <label className="mt-2.5 flex items-start gap-2 text-[12px] text-slate-500 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={autoRelay}
+                  onChange={e => setAutoRelay(e.target.checked)}
+                  className="mt-0.5 accent-blue-500"
+                />
+                <span>
+                  If a direct connection is blocked (hotspot / guest Wi-Fi), send through the server automatically.
+                  <span className="text-slate-600"> Files are deleted from the server right after delivery.</span>
+                </span>
+              </label>
+            )}
           </section>
 
           {/* Transfers */}
@@ -149,14 +172,16 @@ export default function RoomPage() {
                 Transfers
               </p>
               <div className="flex flex-col gap-2">
-                {transfers.map(t => <TransferCard key={t.id} transfer={t} />)}
+                {transfers.map(t => (
+                  <TransferCard key={t.id} transfer={t} onRelay={sendViaRelay} onDismiss={dismissTransfer} />
+                ))}
               </div>
             </section>
           )}
         </main>
 
         {/* User sidebar */}
-        <aside className="w-56 flex-shrink-0 border-l border-surface-700 bg-surface-900/50 flex flex-col overflow-hidden">
+        <aside className="hidden sm:flex w-56 flex-shrink-0 border-l border-surface-700 bg-surface-900/50 flex flex-col overflow-hidden">
           <div className="px-4 py-3 border-b border-surface-700 flex-shrink-0">
             <p className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
               Devices ({room?.users?.length ?? 0})
@@ -170,7 +195,13 @@ export default function RoomPage() {
 
       {/* ── Overlays ────────────────────────────────────────────────────── */}
       <ChatDrawer open={chatOpen} onClose={() => setChatOpen(false)} />
-      {qrOpen && <QRModal roomCode={room?.code} onClose={() => setQrOpen(false)} />}
+      {qrOpen && (
+        <QRModal
+          roomCode={room?.code}
+          url={roomUrl(room?.code, shareOrigin)}
+          onClose={() => setQrOpen(false)}
+        />
+      )}
     </div>
   );
 }

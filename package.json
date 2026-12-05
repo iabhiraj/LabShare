@@ -1,14 +1,16 @@
 {
   "name": "labshare",
   "version": "1.0.0",
-  "description": "LabShare — Instant file sharing for labs and classrooms",
+  "description": "LabShare \u2014 Instant file sharing for labs and classrooms",
   "private": true,
   "scripts": {
     "dev": "concurrently \"npm run dev --prefix server\" \"npm run dev --prefix client\"",
     "build": "npm run build --prefix client",
     "start": "npm run start --prefix server",
     "install:all": "npm install && npm install --prefix client && npm install --prefix server",
-    "lint": "npm run lint --prefix client"
+    "lint": "npm run lint --prefix client",
+    "test": "npm test --prefix server",
+    "test:e2e": "python3 e2e/classroom_e2e.py && python3 e2e/p2p_e2e.py"
   },
   "devDependencies": {
     "concurrently": "^8.2.2"

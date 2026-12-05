@@ -43,10 +43,38 @@ export function validateFile(file) {
 /** Copy text to clipboard; returns true on success */
 export async function copyText(text) {
   try { await navigator.clipboard.writeText(text); return true; }
-  catch { return false; }
+  catch { /* navigator.clipboard needs HTTPS/localhost — plain-http LAN pages need the fallback below */ }
+  try {
+    const ta = Object.assign(document.createElement("textarea"), { value: text });
+    ta.setAttribute("readonly", "");
+    Object.assign(ta.style, { position: "fixed", top: "0", left: "0", opacity: "0" });
+    document.body.appendChild(ta);
+    ta.select(); ta.setSelectionRange(0, text.length);
+    const ok = document.execCommand("copy");
+    ta.remove();
+    return ok;
+  } catch { return false; }
 }
 
-/** Build the room join URL for the current origin */
-export function roomUrl(code) {
-  return `${window.location.origin}?room=${code}`;
+/**
+ * Build the join URL. `origin` lets callers substitute the machine's real LAN
+ * address when the page was opened as http://localhost (a QR code that says
+ * "localhost" is useless on a phone).
+ */
+export function roomUrl(code, origin = window.location.origin) {
+  return `${origin}?room=${code}`;
+}
+
+/** Join URL for a classroom room (Room ID is not a secret; the password never goes in the link). */
+export function classroomUrl(code, origin = window.location.origin) {
+  return `${origin}?class=${code}`;
+}
+
+/** "14:32" today, "4 Dec, 14:32" otherwise */
+export function formatTime(ts) {
+  const d = new Date(ts), now = new Date();
+  const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return d.toDateString() === now.toDateString()
+    ? time
+    : `${d.toLocaleDateString([], { day: "numeric", month: "short" })}, ${time}`;
 }
